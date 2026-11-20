@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from .synergy import DUAL_PLAYSTYLE_PROFILES, HERO_ARCHETYPE_MAP
+from .synergy import DUAL_PLAYSTYLE_PROFILES, HERO_ARCHETYPE_MAP, hero_augment_trap_reason
 
 # ==========================================
 # 统一决策阈值常数（recommend.py 与 synergy.py 共用同一套标尺）
@@ -210,7 +210,9 @@ AUGMENT_MECHANICS: dict[str, dict[str, float]] = {
     "3159": {"burst": 1.0, "cdr": 0.8},                         # 登峰造极境：大招击杀5秒内可再放且+25%伤害
     "3163": {"heal_shield": 0.9, "ap": 0.5},                    # 迷人蝴蝶：治疗护盾攒蝴蝶飞弹
 
-    # --- 16.23 新增海克斯（4 个） ---
+    # --- 16.23 新增与回归重点海克斯 ---
+    "2127": {"burst": 0.9, "ap": 0.5},                          # 大师铸就：装备与强化符文伤害+45%
+    "3063": {"burst": 1.0, "cdr": 0.7},                         # 溺水之赠礼：生命值转穿甲（刺客爆发专属，故意不设hp防止误抬坦克）
     "3262": {"melee": 0.8, "hp": 0.6, "ap": 0.5, "drain": 0.6}, # 史莱姆时间：周围黏液魔伤与拾取液团回血
     "3263": {"armor": 1.0, "hp": 0.6},                          # 超坚定风采：双抗与韧性，低血量加成提升
     "3264": {"armor": 0.9, "hp": 0.4},                          # 秘术卫士：固定魔抗与25%额外魔抗提升
@@ -231,6 +233,8 @@ def fit_adjustment(augment_id: str | None, hero_id: str | None) -> tuple[float, 
     """
     aid = str(augment_id or "")
     hid = str(hero_id or "")
+    if hero_augment_trap_reason(hid, aid):
+        return 0.0, ""
     dual = DUAL_PLAYSTYLE_PROFILES.get(hid)
     dual_hit = bool(dual and aid in dual["candidate_augments"])
     mech = AUGMENT_MECHANICS.get(aid)

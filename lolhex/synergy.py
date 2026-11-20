@@ -37,6 +37,9 @@ def _load_synergy_rules(path: Path = _RULES_PATH) -> dict[str, Any]:
         row = dict(c)
         row["pair"] = set(str(x) for x in c.get("pair", []))
         conflicts.append(row)
+    hero_traps: dict[tuple[str, str], str] = {}
+    for t in raw.get("hero_augment_traps") or []:
+        hero_traps[(str(t["hero"]), str(t["augment"]))] = str(t["reason"])
     return {
         "HERO_ARCHETYPE_MAP": dict(raw.get("hero_archetype_map") or {}),
         "ARCHETYPE_BUILD_TEMPLATES": dict(raw.get("archetype_build_templates") or {}),
@@ -46,6 +49,7 @@ def _load_synergy_rules(path: Path = _RULES_PATH) -> dict[str, Any]:
         "AUGMENT_COMBOS": combos,
         "COMBO_TYPES": combo_types,
         "AUGMENT_CONFLICTS": conflicts,
+        "HERO_AUGMENT_TRAPS": hero_traps,
     }
 
 
@@ -59,6 +63,21 @@ AUGMENT_META_EXPLANATIONS: dict[str, str] = _RULES["AUGMENT_META_EXPLANATIONS"]
 AUGMENT_COMBOS: list[dict[str, Any]] = _RULES["AUGMENT_COMBOS"]
 COMBO_TYPES: dict[frozenset[str], str] = _RULES["COMBO_TYPES"]
 AUGMENT_CONFLICTS: list[dict[str, Any]] = _RULES["AUGMENT_CONFLICTS"]
+HERO_AUGMENT_TRAPS: dict[tuple[str, str], str] = _RULES["HERO_AUGMENT_TRAPS"]
+
+
+def hero_augment_trap_reason(hero_id: str | None, augment_id: str | None) -> str | None:
+    """命中英雄×符文明确机制避坑时返回说明文案（支持具体 hero_id 与 arch:<定位> 通配）。"""
+    if not hero_id or not augment_id:
+        return None
+    hid, aid = str(hero_id), str(augment_id)
+    reason = HERO_AUGMENT_TRAPS.get((hid, aid))
+    if reason:
+        return reason
+    arch = HERO_ARCHETYPE_MAP.get(hid)
+    if arch:
+        return HERO_AUGMENT_TRAPS.get((f"arch:{arch}", aid))
+    return None
 
 
 def derive_mechanic_build(aid_str: str, hero_id: str | None, store: Any = None) -> tuple[str, str, str, str] | None:
@@ -246,6 +265,7 @@ def classify_augment_tier(store: Any, hero_id: str | None, augment_id: str | Non
 
     aid_str = str(augment_id or "")
     expl = AUGMENT_META_EXPLANATIONS.get(aid_str)
+    trap_reason = hero_augment_trap_reason(hero_id, aid_str)
     g = games or 0
 
     # 1. 大样本高 Lift（Delta ≥ CORE_MIN_DELTA 且样本 ≥ CORE_MIN_GAMES）：核心徽章必须有实测数据支撑
@@ -258,6 +278,14 @@ def classify_augment_tier(store: Any, hero_id: str | None, augment_id: str | Non
             "badge": "🌟 核心",
             "tag": "core",
             "summary": summary
+        }
+
+    # 1.5 英雄×符文明确机制避坑（大样本实测未达核心门槛时优先提示避坑）
+    if trap_reason:
+        return {
+            "badge": "⚠️ 避坑",
+            "tag": "trap",
+            "summary": f"机制避坑：{trap_reason}"
         }
 
     # 2. 泛用万金油 (稳妥)
@@ -816,6 +844,7 @@ def get_hero_rune_build(hero_id: str | None, acquired_aids: list[str] | None, st
     matched_build = None
     matched_explanation = ""
     matched_source = ""
+    matched_aids: set[str] = set()
     combo_items: list[dict[str, Any]] = []
     matched_followups: list[dict[str, Any]] = []
     matched_boots: dict[str, Any] | None = None
@@ -831,6 +860,7 @@ def get_hero_rune_build(hero_id: str | None, acquired_aids: list[str] | None, st
                         matched_build = combo.get("name")
                         matched_explanation = f"激活【{combo['name']}】组合：{combo['desc']}"
                         matched_source = f"组合联动【{combo['name']}】"
+                        matched_aids = set(pair)
                         combo_items = list(combo.get("core_items", []))
                         matched_followups = list(combo.get("followup_items", []))
                         matched_boots = combo.get("boots")
@@ -850,6 +880,7 @@ def get_hero_rune_build(hero_id: str | None, acquired_aids: list[str] | None, st
                 matched_build = dual["build_name"]
                 matched_explanation = f"已选质变符文【{aname}】：触发 4.0 绝活流派质变，专属 6 神装路线直接拉满！"
                 matched_source = f"绝活符文【{aname}】"
+                matched_aids = {aid}
                 combo_items = list(dual["items"])
                 matched_followups = list(dual.get("followup_items", []))
                 matched_boots = dual.get("boots")
@@ -865,6 +896,7 @@ def get_hero_rune_build(hero_id: str | None, acquired_aids: list[str] | None, st
                 matched_build = anchor["build_name"]
                 matched_explanation = f"已选符文【{aname}】：该符文机制大幅改变出装优先级，推荐按上述专属 6 神装顺序合成。"
                 matched_source = f"质变符文【{aname}】"
+                matched_aids = {aid}
                 combo_items = list(anchor["items"])
                 matched_followups = list(anchor.get("followup_items", []))
                 matched_boots = anchor.get("boots")
@@ -905,10 +937,10 @@ def get_hero_rune_build(hero_id: str | None, acquired_aids: list[str] | None, st
         arch_key = matched_arch or HERO_ARCHETYPE_MAP.get(hid_str, "Bruiser_Drain")
         template = ARCHETYPE_BUILD_TEMPLATES.get(arch_key, ARCHETYPE_BUILD_TEMPLATES["Bruiser_Drain"])
 
-        # 若同时持有其他同体系质变海克斯，将其核心装也纳入后续候选
+        # 若同时持有其他同体系质变海克斯（非当前已匹配符文），将其核心装也纳入后续候选
         secondary_candidates: list[dict[str, Any]] = []
         for aid in acq_list:
-            if aid in AUGMENT_PIVOT_ANCHORS:
+            if aid not in matched_aids and aid in AUGMENT_PIVOT_ANCHORS:
                 sec_anchor = AUGMENT_PIVOT_ANCHORS[aid]
                 if sec_anchor.get("archetype") == arch_key:
                     secondary_candidates.extend(sec_anchor.get("items", []))

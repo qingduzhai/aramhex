@@ -453,4 +453,66 @@ def test_nov12_douyin_round_new_combos_and_pivots(store):
     assert synergy.get_hero_rune_build("119", ["1004"], store)["is_rune_adapted"] is True
 
 
+def test_nov20_douyin_3creators_meta_updates(store):
+    from lolhex import fit
+
+    # 1. 新增 5 组高价值联动组合
+    c_bb = synergy.evaluate_combo_synergies("3018", ["3078"])
+    assert c_bb["bonus"] == 3.0 and any("低音大腕260爆伤火车头" in r for r in c_bb["reasons"])
+
+    c_dt = synergy.evaluate_combo_synergies("1056", ["3036"])
+    assert c_dt["bonus"] == 4.0 and any("翻倍由心万血叠法流" in r for r in c_dt["reasons"])
+
+    c_bw = synergy.evaluate_combo_synergies("3016", ["3058"])
+    assert c_bw["bonus"] == 5.5 and any("嗡嗡无限攻速真伤流" in r for r in c_bw["reasons"])
+
+    c_ap = synergy.evaluate_combo_synergies("2018", ["2087"])
+    assert c_ap["bonus"] == 5.0 and any("纯粹大法师极速互刷流" in r for r in c_ap["reasons"])
+
+    c_tk = synergy.evaluate_combo_synergies("3049", ["3265"])
+    assert c_tk["bonus"] == 5.0 and any("坚不可破装甲核爆流" in r for r in c_tk["reasons"])
+
+    # 2. 没法力没问题(3059) 避坑大天使(3003) 且适配兰博/凯南/阿卡丽能量英雄
+    b_no_mana = synergy.get_augment_core_items("3059", store)
+    assert all(x["id"] != "3003" for x in b_no_mana)
+    assert any(x["id"] == "6657" for x in b_no_mana)
+    for hid in ("68", "85", "84"):
+        assert "3059" in synergy.DUAL_PLAYSTYLE_PROFILES[hid]["candidate_augments"]
+        assert fit.fit_adjustment("3059", hid)[0] >= fit.DUAL_FIT_MIN
+
+    # 3. 嗡嗡怪兽(3058) 界弓(3302)核心路线与 5 大适配英雄
+    b_buzz = synergy.get_augment_core_items("3058", store)
+    assert any(x["id"] == "3302" for x in b_buzz)
+    for hid in ("67", "96", "200", "10", "5"):
+        assert "3058" in synergy.DUAL_PLAYSTYLE_PROFILES[hid]["candidate_augments"]
+
+    # 4. 新增锚点：溺水(3063)、翻倍(3036)、伤不过三(3016)、物转法(1205)、大师铸就(2127)、16.23四坦克
+    for aid in ("3063", "3036", "3016", "1205", "2127", "3262", "3263", "3264", "3265"):
+        assert aid in synergy.AUGMENT_PIVOT_ANCHORS
+        assert len(synergy.get_augment_core_items(aid, store)) >= 3
+
+    # 5. 新增与更新 4.0/16.23 绝活档案（含 11.19 血天帝吸血鬼、小蜜蜂塔姆、翻倍莉莉娅及 30 强绝活）
+    rb_lillia = synergy.get_hero_rune_build("876", ["3036"], store)
+    assert rb_lillia["is_rune_adapted"] is True and any(x["id"] == "3119" for x in rb_lillia["full_six_items"])
+    rb_tk = synergy.get_hero_rune_build("223", ["3086"], store)
+    assert rb_tk["is_rune_adapted"] is True and any(x["id"] == "2510" for x in rb_tk["full_six_items"])
+    rb_vlad = synergy.get_hero_rune_build("8", ["3132"], store)
+    assert rb_vlad["is_rune_adapted"] is True and any(x["id"] == "3083" for x in rb_vlad["full_six_items"])
+    for hid, aid in [("39", "3048"), ("42", "1134"), ("360", "1134"), ("78", "3049"), ("350", "1095"),
+                     ("36", "1015"), ("887", "1029"), ("234", "3078"), ("799", "1004"), ("26", "2087"),
+                     ("25", "2087"), ("19", "2087"), ("121", "2087"), ("238", "3063")]:
+        rb = synergy.get_hero_rune_build(hid, [aid], store)
+        assert rb["is_rune_adapted"] is True and len(rb["full_six_items"]) == 6
+
+    # 6. 英雄 × 符文机制避坑拦截（不再误加先验，低样本/常规胜率提示避坑）
+    for hid, aid in [("13", "3059"), ("38", "3059"), ("55", "3058"), ("222", "3058"), ("22", "3048"), ("54", "3063")]:
+        assert fit.fit_adjustment(aid, hid)[0] == 0.0
+        tier = synergy.classify_augment_tier(store, hid, aid, 0.50, 0.0, 200)
+        assert tier["tag"] == "trap" and "避坑" in tier["summary"]
+    # 实测大样本核心胜率仍尊重实测（不死板一刀切）
+    tier_core = synergy.classify_augment_tier(store, "13", "3059", 0.56, 3.0, 600)
+    assert tier_core["tag"] == "core"
+
+
+
 
