@@ -58,6 +58,8 @@ def win_text(row: dict) -> str:
         return f"全英雄胜率{row['display_win'] * 100:.1f}% · 本英雄{row.get('games') or 0}局"
     if row.get("basis") == "pbe" and (row.get("games") or 0) < PBE_DISPLAY_MIN_GAMES:
         return f"全英雄胜率{row['pbe_win'] * 100:.1f}% · 本英雄{row.get('games') or 0}局"
+    if not row.get("games") and row.get("win_all") is not None:
+        return f"全体胜率{row['win_all'] * 100:.1f}%"
     return f"胜率{row['win'] * 100:.1f}%" if row.get("win") is not None else ""
 
 
@@ -237,7 +239,8 @@ def evaluate(store, hero_id: str | None, slots: list[str | None], k: int = 300,
     base = (ag or {}).get("sample_win")
     if base is None and hero_id:
         base = ((store.ranks.get("heroes") or {}).get(str(hero_id)) or {}).get("win")
-    rank_src = ({aid: {"win": (ag["sample_win"] + v["delta"] / 100), "games": v["games_all"]} for aid, v in blend.items()}
+    rank_src = ({aid: {"win": max(0.0, min(1.0, ag["sample_win"] + v["delta"] / 100)),
+                       "games": v["games_all"]} for aid, v in blend.items()}
                 if blend is not None else ag_augs)
     ranks_by_win = win_ranks({aid: s for aid, s in rank_src.items() if aid not in provisional and aid not in excluded},
                              store.augments, base=base, k=k)
@@ -324,7 +327,7 @@ def evaluate(store, hero_id: str | None, slots: list[str | None], k: int = 300,
             # 2) 未识别英雄：所有英雄合计的胜率
             if r["score"] is None and not hero_id:
                 g = global_augs.get(aid)
-                if g and g.get("win") and global_mean:
+                if g and g.get("win") is not None and global_mean is not None:
                     d = (g["win"] - global_mean) * 100
                     r.update(win=g["win"], games=g.get("games"), score=round(d, 2), basis="global_win")
                     r["reasons"].append(f"全英雄胜率 {g['win'] * 100:.1f}%，较平均 {d:+.1f}pp")
@@ -343,12 +346,12 @@ def evaluate(store, hero_id: str | None, slots: list[str | None], k: int = 300,
                     # 「几乎不选」：本英雄零数据。用机制先验 + 全服Δ折算代替固定 -3.0——
                     # 全服强但本英雄没人拿，可能是卡池权重或待开发打法；只减分不加分。
                     g = global_augs.get(aid)
-                    gpart = (min(0.0, 0.5 * (g["win"] - global_mean) * 100)
-                             if g and g.get("win") and global_mean else 0.0)
+                    has_global = g is not None and g.get("win") is not None and global_mean is not None
+                    gpart = (min(0.0, 0.5 * (g["win"] - global_mean) * 100) if has_global else 0.0)
                     r["score"] = round(max(-3.0, min(fit_mod.SAFE_MIN_DELTA, fit_adj + gpart)), 2)
                     r["basis"] = "global_fit"
                     parts = [fit_note] if fit_note else []
-                    if g and g.get("win") and global_mean:
+                    if has_global:
                         parts.append(f"全英雄较平均 {(g['win'] - global_mean) * 100:+.1f}pp 折算 {gpart:+.1f}pp")
                     r["reasons"].append("该英雄几乎不选" + ("：" + "，".join(parts) if parts else "，数据不足"))
                 else:
